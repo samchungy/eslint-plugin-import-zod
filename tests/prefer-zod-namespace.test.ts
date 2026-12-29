@@ -33,6 +33,9 @@ ruleTester.run("prefer-zod-namespace-import", rule, {
 
     // Imports from other modules are valid
     "import { z } from 'not-zod';",
+    // Locale modules export the locale as default, so default imports are left alone
+    "import en from 'zod/v4/locales/en.js';",
+    "import en from 'zod/locales/en';",
   ],
   invalid: [
     // Import cases
@@ -181,6 +184,35 @@ ruleTester.run("prefer-zod-namespace-import", rule, {
     {
       code: "import { z, toJSONSchema } from 'zod';",
       output: "import * as z from 'zod';\nimport { toJSONSchema } from 'zod';",
+      errors: [{ messageId: "preferNamespaceImport" }],
+    },
+    // `core` re-exported from the root and mini entry points lives in zod/v4/core
+    {
+      code: "import { core } from 'zod';",
+      output: "import * as core from 'zod/v4/core';",
+      errors: [{ messageId: "preferNamespaceImport" }],
+    },
+    {
+      code: "import { core } from 'zod/mini';",
+      output: "import * as core from 'zod/v4/core';",
+      errors: [{ messageId: "preferNamespaceImport" }],
+    },
+    // Inline type specifier must stay type-only
+    {
+      code: "import { type z } from 'zod';",
+      output: "import type * as z from 'zod';",
+      errors: [{ messageId: "preferNamespaceImport" }],
+    },
+    {
+      code: "import { type z, toJSONSchema } from 'zod';",
+      output:
+        "import type * as z from 'zod';\nimport { toJSONSchema } from 'zod';",
+      errors: [{ messageId: "preferNamespaceImport" }],
+    },
+    // Default import combined with a namespace import
+    {
+      code: "import zod, * as z2 from 'zod';",
+      output: "import * as zod from 'zod';\nimport * as z2 from 'zod';",
       errors: [{ messageId: "preferNamespaceImport" }],
     },
   ],

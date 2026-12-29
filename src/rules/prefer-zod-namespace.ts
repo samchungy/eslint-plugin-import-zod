@@ -10,10 +10,22 @@ const getImportSource = (
   importedName: string,
   originalSource: string
 ): string => {
-  return importedName === "core" && originalSource === "zod/v4"
-    ? `${originalSource}/${importedName}`
+  // `core` is the namespace of `zod/v4/core`, which `zod`, `zod/v4` and the mini entry points re-export.
+  return importedName === "core" && CORE_SOURCES.has(originalSource)
+    ? "zod/v4/core"
     : originalSource;
 };
+
+const CORE_SOURCES = new Set([
+  "zod",
+  "zod/v4",
+  "zod/mini",
+  "zod/v4-mini",
+  "zod/v4/mini",
+]);
+
+const isLocaleModule = (source: string): boolean =>
+  /^zod\/(v4\/)?locales(\/|$)/.test(source);
 
 const isAllSameSubmodule = (
   specifiers: TSESTree.ImportSpecifier[],
@@ -97,6 +109,11 @@ export default createRule({
           const localName = zodDefaultSpecifier.local.name;
           const importSource = node.source.value;
 
+          // Locale modules export the locale as their default export, so a namespace import is not equivalent.
+          if (isLocaleModule(importSource)) {
+            continue;
+          }
+
           // Report the issue for default import
           context.report({
             node: zodDefaultSpecifier,
@@ -143,6 +160,11 @@ export default createRule({
                   otherImportParts.push(defaultName);
                 }
 
+                const otherNamespaceSpecifiers = otherSpecifiers.filter(
+                  (s) =>
+                    s.type === TSESTree.AST_NODE_TYPES.ImportNamespaceSpecifier
+                );
+
                 if (otherNamedSpecifiers.length > 0) {
                   const namedPart = `{ ${otherNamedSpecifiers
                     .map((s) => {
@@ -164,14 +186,22 @@ export default createRule({
                   otherImportParts.push(namedPart);
                 }
 
-                const otherImport = `import ${
-                  isTypeOnlyImport ? "type " : ""
-                }${otherImportParts.join(", ")} from '${importSource}';`;
+                const otherImports: string[] = [];
+                if (otherImportParts.length > 0) {
+                  otherImports.push(
+                    `import ${isTypeOnlyImport ? "type " : ""}${otherImportParts.join(", ")} from '${importSource}';`
+                  );
+                }
+                for (const ns of otherNamespaceSpecifiers) {
+                  otherImports.push(
+                    `import ${isTypeOnlyImport ? "type " : ""}* as ${ns.local.name} from '${importSource}';`
+                  );
+                }
 
                 // Replace the entire import declaration
                 return fixer.replaceText(
                   node,
-                  `${namespaceImport}${otherImport}`
+                  `${namespaceImport}${otherImports.join("\n")}`
                 );
               }
             },
@@ -198,7 +228,8 @@ export default createRule({
                   isAllSameSubmodule(namedSpecifiers, importedName))
               ) {
                 // Simple case: just replace with a namespace import
-                const isTypeOnlyImport = node.importKind === "type";
+                const isTypeOnlyImport =
+                  node.importKind === "type" || zodSpecifier.importKind === "type";
                 const typePrefix = isTypeOnlyImport ? "type " : "";
                 return fixer.replaceText(
                   node,
@@ -214,7 +245,8 @@ export default createRule({
                 const isTypeOnlyImport = node.importKind === "type";
 
                 // Create a namespace import for the zod specifier
-                const typePrefix = isTypeOnlyImport ? "type " : "";
+                const typePrefix =
+                  isTypeOnlyImport || zodSpecifier.importKind === "type" ? "type " : "";
                 const namespaceImport = `import ${typePrefix}* as ${localName} from '${importSource}';\n`;
 
                 // Create a new import for the other specifiers
